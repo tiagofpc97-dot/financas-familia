@@ -5,10 +5,9 @@ import { entryForm } from './entry-form.js';
 import { formatTime, lisbonDate } from './format.js';
 import { Ledger } from './ledger.js';
 import { dashboard, entriesScreen } from './screens.js';
-import { actionButton, filePicker, reconnectPanel, setupPanel } from './setup.js';
+import { actionButton, filePicker, setupPanel } from './setup.js';
 
-const SYNC_INTERVAL = 60_000;
-/** No modo iCloud, voltar à app depois deste tempo conta como abri-la de novo. */
+/** Voltar à app depois deste tempo conta como abri-la de novo. */
 const REOPEN_AFTER = 10 * 60_000;
 
 const root = document.getElementById('app');
@@ -78,11 +77,7 @@ function noticeBanner() {
 }
 
 function pendingBanner() {
-  if (ledger.needsLogin) {
-    return h('div', { class: 'banner' }, h('p', {}, 'É preciso voltar a ligar o Dropbox. Os seus registos estão guardados neste iPhone.'),
-      h('button', { type: 'button', class: 'button primary', onclick: () => openSheet(reconnectPanel(ledger, closeSheet)) }, 'Ligar'));
-  }
-  if (ledger.mode !== 'icloud' || ledger.pending.size === 0) return null;
+  if (!ledger.isReady || ledger.pending.size === 0) return null;
   return h('div', { class: 'banner' },
     h('p', {}, 'Tem alterações que o Mac ainda não recebeu. Guarde-as na pasta do cofre e, se for perguntado, escolha “Substituir”.'),
     actionButton('Guardar no iCloud', saveToICloud));
@@ -91,7 +86,6 @@ function pendingBanner() {
 // MARK: Definições
 
 function settings() {
-  const isDropbox = ledger.mode === 'dropbox';
   const forget = async () => {
     const warning = ledger.pending.size > 0 ? ' ATENÇÃO: há alterações que ainda não foram enviadas e vão perder-se.' : '';
     if (!confirm(`Apagar a chave e os dados deste iPhone? O cofre não é alterado.${warning}`)) return;
@@ -102,14 +96,13 @@ function settings() {
     h('header', {}, h('h1', {}, 'Definições')),
     h('section', { class: 'card stack' },
       h('h2', {}, 'Onde estão os dados'),
-      h('p', {}, isDropbox ? 'Dropbox: sincroniza sozinho.' : 'iCloud Drive: carregar e guardar à mão.'),
+      h('p', {}, 'iCloud Drive: carregar ao abrir e guardar depois de registar movimentos.'),
       h('p', { class: 'muted' }, status()),
-      isDropbox
-        ? actionButton('Sincronizar agora', () => ledger.sync())
-        : [filePicker('Carregar do iCloud', loadFromICloud), actionButton('Guardar no iCloud', saveToICloud, 'outline')],
+      filePicker('Carregar do iCloud', loadFromICloud),
+      actionButton('Guardar no iCloud', saveToICloud, 'outline'),
       h('button', { type: 'button', class: 'button outline', onclick: () => openSheet(h('div', { class: 'stack' },
         setupPanel(ledger, closeSheet), h('button', { type: 'button', class: 'button outline', onclick: closeSheet }, 'Cancelar'))) },
-      'Mudar de serviço ou de cofre')),
+      'Mudar de cofre')),
     h('section', { class: 'card stack' },
       h('h2', {}, 'Segurança'),
       h('p', {}, 'Os dados estão cifrados neste iPhone e no cofre. Quem tiver o iPhone desbloqueado consegue vê-los.'),
@@ -119,9 +112,8 @@ function settings() {
 }
 
 function status() {
-  if (ledger.isSyncing) return 'A sincronizar…';
-  const when = ledger.lastSync ? `Atualizado às ${formatTime(ledger.lastSync)}` : 'Ainda não sincronizado';
-  return ledger.pending.size > 0 ? `${when} · ${ledger.pending.size} alteração(ões) por enviar` : when;
+  const when = ledger.lastSync ? `Carregado às ${formatTime(ledger.lastSync)}` : 'Ainda não carregado';
+  return ledger.pending.size > 0 ? `${when} · ${ledger.pending.size} alteração(ões) por guardar` : when;
 }
 
 // MARK: Desenho
@@ -174,19 +166,15 @@ async function start() {
   navigator.storage?.persist?.().catch(() => {});
 
   await ledger.start();
-  mustLoad = ledger.mode === 'icloud';
+  mustLoad = ledger.isReady;
   render();
-  ledger.sync();
 
-  setInterval(() => { if (!document.hidden) ledger.sync(); }, SYNC_INTERVAL);
-  addEventListener('online', () => ledger.sync());
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (ledger.mode === 'icloud' && hiddenAt && Date.now() - hiddenAt > REOPEN_AFTER && !sheet.open) {
+    if (ledger.isReady && hiddenAt && Date.now() - hiddenAt > REOPEN_AFTER && !sheet.open) {
       mustLoad = true;
       render();
     }
-    ledger.sync();
   });
 }
 
