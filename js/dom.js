@@ -21,6 +21,7 @@ const PATHS = {
   movimentos: 'M4 6h16M4 12h16M4 18h10',
   definicoes: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
   mais: 'M12 5v14M5 12h14',
+  analise: 'M5 20V11M12 20V5M19 20v-6M3 20h18',
 };
 
 /** Ícone de linha, com a cor do texto. */

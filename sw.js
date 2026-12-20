@@ -2,11 +2,11 @@
  * Permite abrir a app sem internet. Só guarda os ficheiros da própria app, nunca dados.
  * Mudar `CACHE` em cada versão: é isso que faz o iPhone atualizar-se.
  */
-const CACHE = 'financas-0.4';
+const CACHE = 'financas-0.5';
 const FILES = [
   './', 'style.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'icons/chevron.svg',
-  ...['app', 'book', 'config', 'database', 'dom', 'entry-form', 'format', 'ledger', 'limits', 'records',
+  ...['app', 'book', 'config', 'database', 'dom', 'entry-form', 'format', 'ledger', 'limits', 'lock', 'records',
     'recurring', 'screens', 'setup', 'summary', 'vault'].map((name) => `js/${name}.js`),
 ];
 

@@ -1,6 +1,9 @@
 /**
  * Estado da app e troca de ficheiros com o iCloud Drive. Equivale ao `LedgerViewModel` do Mac.
  *
+ * Pode haver vários cofres neste iPhone, cada um com os seus valores no IndexedDB (prefixo `<id>:`).
+ * O cofre das versões anteriores (id `principal`) usa os nomes sem prefixo, para não mover dados.
+ *
  * Regras de segurança dos dados:
  * - este iPhone só escreve no seu ficheiro, `cofre-ios-<id>.json`, sempre com tudo o que conhece;
  * - cada alteração é gravada, cifrada, no iPhone antes de ser guardada no iCloud Drive;
@@ -12,6 +15,13 @@ import { missingEntries } from './recurring.js';
 import { sanitize } from './records.js';
 import { changedAt, innerHeader, openData, parseVaultFile, sealFile, unlock, VaultError, vaultFileName } from './vault.js';
 
+/** Id do cofre das versões com um só cofre: os valores dele não têm prefixo. */
+const LEGACY_ID = 'principal';
+/** Valores guardados por cofre. */
+const VAULT_KEYS = ['mode', 'header', 'key', 'sealed', 'pending', 'lastSync'];
+/** Nome no IndexedDB de um valor de um cofre. */
+const keyFor = (id, name) => (id === LEGACY_ID ? name : `${id}:${name}`);
+
 export class Ledger {
   /** `null` (por configurar) ou `icloud`. */
   mode = null;
@@ -22,6 +32,10 @@ export class Ledger {
   lastSync = null;
   /** Aviso a mostrar, ou `null`. */
   notice = null;
+  /** Cofres deste iPhone: `[{ id, name }]`. */
+  vaults = [];
+  /** Cofre aberto, ou `null`. */
+  activeId = null;
 
   #device = null;
   #header = null;
@@ -39,30 +53,69 @@ export class Ledger {
 
   get fileName() { return vaultFileName(this.#device); }
   get isReady() { return this.mode !== null; }
+  /** Cofre aberto: `{ id, name }`. */
+  get activeVault() { return this.vaults.find((vault) => vault.id === this.activeId) ?? null; }
   list(name) { return active(this.book, name); }
 
-  /** Abre o que ficou guardado na sessão anterior. */
+  /**
+   * Arranque: lê a lista de cofres e, se houver só um, abre-o. Com vários, espera por `open`.
+   * Converte o cofre único das versões anteriores num cofre da lista.
+   */
   async start() {
-    const saved = await database.load('device', 'mode', 'header', 'key', 'sealed', 'pending', 'lastSync');
+    const saved = await database.load('device', 'vaults', 'mode', 'key');
     this.#device = saved.device ?? `ios-${crypto.randomUUID().slice(0, 8)}`;
-    if (!saved.mode || !saved.key) return;
+    if (!saved.device) await database.save({ device: this.#device });
+    this.vaults = Array.isArray(saved.vaults) ? saved.vaults : [];
+    if (!saved.vaults && saved.mode && saved.key) {
+      this.vaults = [{ id: LEGACY_ID, name: 'Cofre da família' }];
+      await database.save({ vaults: this.vaults });
+    }
+    if (this.vaults.length === 1) await this.open(this.vaults[0].id);
+  }
+
+  /** Abre um cofre da lista, fechando o que estiver aberto. */
+  async open(id) {
+    if (!this.vaults.some((vault) => vault.id === id)) throw new VaultError('Este cofre já não existe neste iPhone.');
+    this.close();
+    const keys = ['header', 'key', 'sealed', 'pending', 'lastSync'];
+    const raw = await database.load(...keys.map((name) => keyFor(id, name)));
+    const saved = Object.fromEntries(keys.map((name) => [name, raw[keyFor(id, name)]]));
+    if (!saved.key || !saved.sealed) throw new VaultError('Os dados deste cofre neste iPhone estão incompletos. Retire-o e junte-o de novo.');
+    const book = decodeBook(await openData(saved.key, parseVaultFile(saved.sealed).data)).book;
     this.#key = saved.key;
     this.#header = saved.header;
     this.#sealed = saved.sealed;
-    this.book = decodeBook(await openData(this.#key, parseVaultFile(saved.sealed).data)).book;
+    this.book = book;
     this.pending = new Map(saved.pending);
     this.#sealedChanges = new Map(saved.pending);
     this.lastSync = saved.lastSync ?? null;
+    this.activeId = id;
     this.mode = 'icloud';
+    await database.save({ lastVault: id });
+  }
+
+  /** Fecha o cofre aberto (tudo já está gravado no iPhone), para abrir outro. */
+  close() {
+    this.mode = null;
+    this.activeId = null;
+    this.book = emptyBook();
+    this.pending = new Map();
+    this.lastSync = null;
+    this.notice = null;
+    this.#key = null;
+    this.#header = null;
+    this.#sealed = null;
+    this.#sealedChanges = new Map();
   }
 
   /**
-   * Configura o iPhone com os ficheiros de um cofre, ou muda de cofre.
-   * Os dados que já cá estiverem juntam-se aos do cofre e ficam por guardar.
+   * Junta um cofre a partir dos ficheiros do iCloud Drive, ou atualiza um que já cá esteja.
+   * Um cofre já conhecido reconhece-se por os dados dele abrirem com a mesma chave.
    *
    * @param {{name: string, text: string}[]} files
+   * @param name nome a dar a um cofre novo (só neste iPhone)
    */
-  async connect(files, passphrase) {
+  async connect(files, passphrase, name = '') {
     const parsed = files.map((file) => parseVaultFile(file.text));
     if (parsed.length === 0) throw new VaultError('Ainda não há nenhum cofre. Crie-o primeiro na app do Mac, em Definições.');
     const { key, header: opener } = await unlockAny(parsed, passphrase);
@@ -71,22 +124,50 @@ export class Ledger {
     const { book: theirs } = opened;
     const header = opened.header;
 
+    const known = await this.#findVault(key);
+    const id = known ?? crypto.randomUUID().slice(0, 8);
+    if (known) await this.open(known); else this.close();
+
     const book = emptyBook();
     mergeInto(book, theirs);
     mergeInto(book, this.book);
     await this.#exclusive(async () => {
+      if (!known) {
+        const clean = name.trim().slice(0, 80) || `Cofre ${this.vaults.length + 1}`;
+        this.vaults = [...this.vaults, { id, name: clean }];
+        await database.save({ vaults: this.vaults });
+      }
       this.book = book;
       this.pending = missingIn(theirs, book);
       this.#key = key;
       this.#header = header;
+      this.activeId = id;
       this.mode = 'icloud';
       this.lastSync = Date.now();
       await this.#generateRecurring();
-      await this.#persist({ device: this.#device, mode: 'icloud', header, key });
+      await this.#persist({ header, key, lastSync: this.lastSync }, { lastVault: id });
     });
   }
 
-  /** Apaga a chave e os dados deste iPhone. Não altera o cofre. */
+  /** Muda o nome de um cofre. Só neste iPhone. */
+  async rename(id, name) {
+    const clean = name.trim().slice(0, 80);
+    if (!clean) throw new Error('Escreva um nome.');
+    this.vaults = this.vaults.map((vault) => (vault.id === id ? { ...vault, name: clean } : vault));
+    await database.save({ vaults: this.vaults });
+    this.#onChange();
+  }
+
+  /** Retira um cofre deste iPhone (chave e dados). O cofre no iCloud não é alterado. */
+  async remove(id) {
+    if (id === this.activeId) this.close();
+    this.vaults = this.vaults.filter((vault) => vault.id !== id);
+    await database.save({ vaults: this.vaults });
+    await database.remove(VAULT_KEYS.map((name) => keyFor(id, name)));
+    this.#onChange();
+  }
+
+  /** Apaga todos os cofres e dados deste iPhone. Não altera os cofres no iCloud. */
   async forget() {
     await database.clear();
   }
@@ -197,15 +278,34 @@ export class Ledger {
   /** Retira das pendências só o que não voltou a mudar depois de guardado. */
   async #confirm(sent) {
     for (const [id, updatedAt] of sent) if (this.pending.get(id) === updatedAt) this.pending.delete(id);
-    await database.save({ pending: [...this.pending] });
+    await database.save(this.#scoped({ pending: [...this.pending] }));
   }
 
-  async #persist(extra = {}) {
+  /** Grava o estado do cofre aberto. `extra` são valores do cofre e `global` valores de todo o iPhone. */
+  async #persist(extra = {}, global = {}) {
     const changes = new Map(this.pending);
     this.#sealed = await sealFile(this.#key, this.#header, encodeBook(this.book, this.#header));
     this.#sealedChanges = changes;
-    await database.save({ sealed: this.#sealed, pending: [...this.pending], ...extra });
+    await database.save({ ...this.#scoped({ sealed: this.#sealed, pending: [...this.pending], ...extra }), ...global });
     this.#onChange();
+  }
+
+  /** Põe o prefixo do cofre aberto nos nomes. */
+  #scoped(values) {
+    return Object.fromEntries(Object.entries(values).map(([name, value]) => [keyFor(this.activeId, name), value]));
+  }
+
+  /** Procura entre os cofres deste iPhone o que abre com esta chave. */
+  async #findVault(key) {
+    for (const { id } of this.vaults) {
+      const sealed = (await database.load(keyFor(id, 'sealed')))[keyFor(id, 'sealed')];
+      if (!sealed) continue;
+      try {
+        await openData(key, parseVaultFile(sealed).data);
+        return id;
+      } catch { /* outro cofre */ }
+    }
+    return null;
   }
 
   /** Uma alteração de cada vez, para nunca gravar um estado a meio. */

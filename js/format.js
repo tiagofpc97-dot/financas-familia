@@ -11,6 +11,9 @@ export const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho
   'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
 export const formatMoney = (cents) => euros.format(cents / 100);
+const wholeEuros = new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, minimumFractionDigits: 0 });
+/** Valor sem cêntimos, para tabelas com muitas colunas. */
+export const formatWholeMoney = (cents) => wholeEuros.format(Math.round(cents / 100));
 export const formatTime = (milliseconds) => clock.format(new Date(milliseconds));
 
 /** Converte "12,50" em 1250. Devolve `null` se não for um valor positivo e aceitável. */

@@ -1,24 +1,34 @@
 /** Arranque, navegação e ligação entre os ecrãs e o estado. */
 import { APP_VERSION } from './config.js';
-import { h, icon } from './dom.js';
+import { field, h, icon } from './dom.js';
 import { entryForm } from './entry-form.js';
 import { formatTime, lisbonDate } from './format.js';
 import { Ledger } from './ledger.js';
-import { dashboard, entriesScreen } from './screens.js';
+import { AppLock, LOCK_MIN_LENGTH } from './lock.js';
+import { analysisScreen, dashboard, entriesScreen } from './screens.js';
 import { actionButton, filePicker, setupPanel } from './setup.js';
 
 /** Voltar à app depois deste tempo conta como abri-la de novo. */
 const REOPEN_AFTER = 10 * 60_000;
+/** Com palavra-passe, voltar à app depois deste tempo pede-a de novo. */
+const RELOCK_AFTER = 30_000;
 
 const root = document.getElementById('app');
 const sheet = document.getElementById('sheet');
 const today = lisbonDate(Date.now() / 1000);
-const view = { tab: 'painel', year: today.year, month: today.month, search: '', kind: '' };
+const view = { tab: 'painel', year: today.year, month: today.month, search: '', kind: '', analysisKind: 'expense', otherYear: null };
 const ledger = new Ledger(() => render());
+const appLock = new AppLock();
 
 /** No modo iCloud, é preciso carregar o ficheiro antes de usar a app. */
 let mustLoad = false;
 let hiddenAt = null;
+/** A app está escondida atrás da palavra-passe. */
+let locked = false;
+/** Os cofres já foram lidos (só depois de desbloquear). */
+let started = false;
+/** O utilizador está a juntar outro cofre a partir da lista. */
+let addingVault = false;
 
 // MARK: Folha (formulários)
 
@@ -83,30 +93,141 @@ function pendingBanner() {
     actionButton('Guardar no iCloud', saveToICloud));
 }
 
+// MARK: Cofres
+
+/** Fecha o cofre aberto e mostra a lista de cofres. */
+function switchVault() {
+  ledger.close();
+  mustLoad = false;
+  addingVault = false;
+  view.tab = 'painel';
+  render();
+}
+
+async function openVault(id) {
+  try {
+    await ledger.open(id);
+    mustLoad = true;
+  } catch (error) { alert(error.message); }
+  render();
+}
+
+/** Lista de cofres deste iPhone. */
+function chooser() {
+  const row = (vault) => h('div', { class: 'vault-row' },
+    h('button', { type: 'button', class: 'choice', onclick: () => openVault(vault.id) },
+      h('strong', {}, vault.name), h('span', {}, 'Abrir')),
+    h('div', { class: 'vault-actions' },
+      h('button', { type: 'button', class: 'link', onclick: async () => {
+        const name = prompt('Nome do cofre (só neste iPhone)', vault.name);
+        if (name !== null) { try { await ledger.rename(vault.id, name); } catch (error) { alert(error.message); } }
+      } }, 'Mudar o nome'),
+      h('button', { type: 'button', class: 'link danger', onclick: async () => {
+        if (!confirm(`Retirar “${vault.name}” deste iPhone? O cofre no iCloud não é alterado, mas as alterações deste iPhone que ainda não foram guardadas lá perdem-se.`)) return;
+        await ledger.remove(vault.id);
+        render();
+      } }, 'Retirar')));
+  return [h('div', { class: 'welcome stack chooser' },
+    h('h1', {}, 'Que cofre quer abrir?'),
+    h('p', { class: 'muted' }, 'Cada cofre tem os seus dados e a sua palavra-passe. Pode mudar de cofre nas Definições.'),
+    ...ledger.vaults.map(row),
+    h('button', { type: 'button', class: 'button outline', onclick: () => { addingVault = true; render(); } }, 'Juntar outro cofre'))];
+}
+
+// MARK: Palavra-passe da app
+
+function lockScreen() {
+  const password = h('input', { type: 'password', autocomplete: 'current-password' });
+  const message = h('p', { class: 'error', role: 'alert' });
+  const button = h('button', { type: 'submit', class: 'button primary' }, 'Desbloquear');
+  const form = h('form', {
+    class: 'welcome stack lock',
+    onsubmit: async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      message.textContent = '';
+      const result = await appLock.unlock(password.value);
+      password.value = '';
+      button.disabled = false;
+      if (result === true) {
+        locked = false;
+        if (!started) await startLedger();
+        render();
+      } else {
+        message.textContent = typeof result === 'number'
+          ? `Demasiadas tentativas erradas. Tente novamente dentro de ${result} segundos.`
+          : 'Palavra-passe errada.';
+        password.focus();
+      }
+    },
+  },
+  h('h1', {}, 'Finanças Família está bloqueada'),
+  field('Palavra-passe da app', password), button, message);
+  setTimeout(() => password.focus());
+  return form;
+}
+
+/** Folha para criar, mudar ou retirar a palavra-passe da app. */
+function lockSheet(mode) {
+  const current = h('input', { type: 'password', autocomplete: 'current-password' });
+  const password = h('input', { type: 'password', autocomplete: 'new-password' });
+  const confirmation = h('input', { type: 'password', autocomplete: 'new-password' });
+  const titles = { create: 'Criar palavra-passe da app', change: 'Mudar palavra-passe da app', remove: 'Retirar palavra-passe da app' };
+  const action = {
+    create: () => appLock.set('', password.value, confirmation.value),
+    change: () => appLock.set(current.value, password.value, confirmation.value),
+    remove: () => appLock.remove(current.value),
+  }[mode];
+  return h('div', { class: 'stack' },
+    h('h2', {}, titles[mode]),
+    mode !== 'create' && field('Palavra-passe atual', current),
+    mode !== 'remove' && field(`Palavra-passe nova (mínimo ${LOCK_MIN_LENGTH} caracteres)`, password),
+    mode !== 'remove' && field('Repetir palavra-passe nova', confirmation),
+    mode !== 'remove' && h('p', { class: 'muted' },
+      'É só deste iPhone e não é a palavra-passe do cofre. Se a esquecer, é preciso apagar a app do ecrã principal e voltar a juntar os cofres.'),
+    actionButton(mode === 'remove' ? 'Retirar' : 'Guardar', async () => { await action(); closeSheet(); }),
+    h('button', { type: 'button', class: 'button outline', onclick: closeSheet }, 'Cancelar'));
+}
+
+function lockNow() {
+  if (!appLock.enabled) return;
+  locked = true;
+  if (sheet.open) { sheet.close(); sheet.replaceChildren(); }
+  render();
+}
+
 // MARK: Definições
 
 function settings() {
-  const forget = async () => {
+  const removeVault = async () => {
     const warning = ledger.pending.size > 0 ? ' ATENÇÃO: há alterações que ainda não foram enviadas e vão perder-se.' : '';
-    if (!confirm(`Apagar a chave e os dados deste iPhone? O cofre não é alterado.${warning}`)) return;
-    await ledger.forget();
-    location.reload();
+    if (!confirm(`Retirar este cofre do iPhone (chave e dados)? O cofre no iCloud não é alterado.${warning}`)) return;
+    await ledger.remove(ledger.activeId);
+    switchVault();
   };
   return [
     h('header', {}, h('h1', {}, 'Definições')),
     h('section', { class: 'card stack' },
-      h('h2', {}, 'Onde estão os dados'),
+      h('h2', {}, `Cofre: ${ledger.activeVault?.name ?? ''}`),
       h('p', {}, 'iCloud Drive: carregar ao abrir e guardar depois de registar movimentos.'),
       h('p', { class: 'muted' }, status()),
       filePicker('Carregar do iCloud', loadFromICloud),
       actionButton('Guardar no iCloud', saveToICloud, 'outline'),
-      h('button', { type: 'button', class: 'button outline', onclick: () => openSheet(h('div', { class: 'stack' },
-        setupPanel(ledger, closeSheet), h('button', { type: 'button', class: 'button outline', onclick: closeSheet }, 'Cancelar'))) },
-      'Mudar de cofre')),
+      h('button', { type: 'button', class: 'button outline', onclick: switchVault }, 'Mudar de cofre')),
+    h('section', { class: 'card stack' },
+      h('h2', {}, 'Palavra-passe da app'),
+      h('p', {}, appLock.enabled
+        ? 'A app pede a palavra-passe ao abrir e quando volta a ela depois de 30 segundos.'
+        : 'Sem palavra-passe, quem tiver o iPhone desbloqueado consegue abrir a app.'),
+      ...(appLock.enabled
+        ? [h('button', { type: 'button', class: 'button primary', onclick: lockNow }, 'Bloquear agora'),
+          h('button', { type: 'button', class: 'button outline', onclick: () => openSheet(lockSheet('change')) }, 'Mudar'),
+          h('button', { type: 'button', class: 'button outline', onclick: () => openSheet(lockSheet('remove')) }, 'Retirar')]
+        : [h('button', { type: 'button', class: 'button primary', onclick: () => openSheet(lockSheet('create')) }, 'Criar palavra-passe')])),
     h('section', { class: 'card stack' },
       h('h2', {}, 'Segurança'),
-      h('p', {}, 'Os dados estão cifrados neste iPhone e no cofre. Quem tiver o iPhone desbloqueado consegue vê-los.'),
-      actionButton('Apagar dados deste iPhone', forget, 'danger')),
+      h('p', {}, 'Os dados estão cifrados neste iPhone e no cofre. A palavra-passe da app não cifra nada: é uma barreira para quem pegue no iPhone desbloqueado.'),
+      actionButton('Retirar este cofre do iPhone', removeVault, 'danger')),
     h('p', { class: 'muted center' }, `Finanças Família ${APP_VERSION}`),
   ];
 }
@@ -120,12 +241,15 @@ function status() {
 
 function welcome() {
   const needsInstall = navigator.standalone === false;
+  const done = () => { addingVault = false; mustLoad = false; render(); };
   return [h('div', { class: 'welcome stack' },
     h('img', { src: 'icons/icon-180.png', alt: '', width: 72, height: 72 }),
     h('h1', {}, 'Finanças Família'),
     needsInstall && h('div', { class: 'banner' }, h('p', {},
       'Primeiro, toque em Partilhar e em “Adicionar ao ecrã principal”. Depois abra a app pelo ícone e configure-a lá: os dados do Safari não passam para a app.')),
-    setupPanel(ledger, render))];
+    setupPanel(ledger, done),
+    ledger.vaults.length > 0 && h('button', { type: 'button', class: 'link', onclick: () => { addingVault = false; render(); } },
+      'Voltar à lista de cofres'))];
 }
 
 function tabs() {
@@ -136,13 +260,18 @@ function tabs() {
   return h('nav', { 'aria-label': 'Secções' },
     tab('painel', 'Painel'), tab('movimentos', 'Movimentos'),
     h('button', { type: 'button', class: 'add', 'aria-label': 'Novo movimento', onclick: () => openEntry(null) }, icon('mais')),
-    tab('definicoes', 'Definições'));
+    tab('analise', 'Análise'), tab('definicoes', 'Definições'));
 }
 
 function render() {
+  if (locked) {
+    if (!root.querySelector('.lock')) root.replaceChildren(lockScreen());
+    return;
+  }
   if (!ledger.isReady) {
+    if (ledger.vaults.length > 0 && !addingVault) { root.replaceChildren(...chooser()); return; }
     // Não redesenhar a meio da configuração, para não perder o que foi escrito.
-    if (!root.querySelector('.welcome')) root.replaceChildren(...welcome());
+    if (!root.querySelector('.welcome:not(.chooser):not(.lock)')) root.replaceChildren(...welcome());
     return;
   }
   if (mustLoad) { root.replaceChildren(...loadScreen()); return; }
@@ -152,6 +281,7 @@ function render() {
   const screens = {
     painel: () => dashboard(ledger, view, render, openEntry),
     movimentos: () => entriesScreen(ledger, view, render, openEntry),
+    analise: () => analysisScreen(ledger, view, render),
     definicoes: settings,
   };
   root.replaceChildren(h('main', {}, noticeBanner(), pendingBanner(), ...screens[view.tab]()), tabs());
@@ -165,17 +295,28 @@ async function start() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   navigator.storage?.persist?.().catch(() => {});
 
-  await ledger.start();
-  mustLoad = ledger.isReady;
+  await appLock.load();
+  locked = appLock.enabled;
+  // Com palavra-passe, os cofres só são abertos depois de a escrever.
+  if (!locked) await startLedger();
   render();
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (ledger.isReady && hiddenAt && Date.now() - hiddenAt > REOPEN_AFTER && !sheet.open) {
+    const away = hiddenAt ? Date.now() - hiddenAt : 0;
+    if (appLock.enabled && away > RELOCK_AFTER) { lockNow(); return; }
+    if (ledger.isReady && away > REOPEN_AFTER && !sheet.open) {
       mustLoad = true;
       render();
     }
   });
+}
+
+/** Lê os cofres deste iPhone e abre o único, se só houver um. */
+async function startLedger() {
+  started = true;
+  await ledger.start();
+  mustLoad = ledger.isReady;
 }
 
 // Se os dados guardados neste iPhone estiverem estragados, a app não fica bloqueada para sempre:
@@ -185,7 +326,7 @@ start().catch((error) => root.replaceChildren(h('div', { class: 'welcome stack' 
   window.top === window.self && h('button', {
     type: 'button', class: 'button danger',
     onclick: async () => {
-      if (!confirm('Apagar os dados deste iPhone? O cofre no iCloud não é alterado, mas as alterações que ainda não foram guardadas lá perdem-se.')) return;
+      if (!confirm('Apagar todos os cofres e dados deste iPhone (e a palavra-passe da app)? Os cofres no iCloud não são alterados, mas as alterações que ainda não foram guardadas lá perdem-se.')) return;
       await ledger.forget();
       location.reload();
     },

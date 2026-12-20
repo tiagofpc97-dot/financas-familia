@@ -41,12 +41,14 @@ export function setupPanel(ledger, onDone) {
 
   const askPassphrase = (files) => {
     const passphrase = h('input', { type: 'password', autocomplete: 'current-password' });
+    const name = h('input', { type: 'text', maxlength: 80, value: ledger.vaults.length === 0 ? 'Cofre da família' : '' });
     show(
       h('h2', {}, 'Palavra-passe da família'),
       h('p', {}, 'É a que foi escolhida no Mac ao criar o cofre. Só é pedida uma vez neste iPhone.'),
       field('Palavra-passe', passphrase),
+      field('Nome do cofre (só neste iPhone)', name),
       actionButton('Abrir cofre', async () => {
-        await ledger.connect(files, passphrase.value);
+        await ledger.connect(files, passphrase.value, name.value);
         onDone();
       }),
       h('button', { type: 'button', class: 'link', onclick: chooseFile }, 'Voltar'),

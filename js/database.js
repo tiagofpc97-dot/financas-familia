@@ -35,6 +35,13 @@ export async function save(values) {
   await finished(transaction);
 }
 
+/** Apaga alguns valores. */
+export async function remove(keys) {
+  const transaction = (await open()).transaction(STORE, 'readwrite');
+  for (const key of keys) transaction.objectStore(STORE).delete(key);
+  await finished(transaction);
+}
+
 /** Apaga tudo o que está guardado neste iPhone. */
 export async function clear() {
   const transaction = (await open()).transaction(STORE, 'readwrite');

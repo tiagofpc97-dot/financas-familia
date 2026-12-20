@@ -78,7 +78,7 @@ input.amount-input { font-size: 28px; font-weight: 600; }
 .welcome { max-width: 460px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 48px) 20px 40px; }
 .welcome img { border-radius: 16px; }
 
-nav { position: fixed; inset: auto 0 0; display: grid; grid-template-columns: repeat(4, 1fr); align-items: center;
+nav { position: fixed; inset: auto 0 0; display: grid; grid-template-columns: repeat(5, 1fr); align-items: center;
   background: var(--card); border-top: 1px solid var(--border); padding: 6px 8px calc(env(safe-area-inset-bottom) + 6px); }
 nav button { display: grid; justify-items: center; gap: 2px; min-height: 48px; background: none; border: 0; color: var(--secondary); font-size: 12px; }
 nav [aria-current] { color: var(--accent); font-weight: 600; }
@@ -89,3 +89,20 @@ dialog { width: 100%; max-width: 640px; max-height: 92dvh; margin: auto auto 0; 
   background: var(--background); color: var(--text); padding: 22px 16px calc(env(safe-area-inset-bottom) + 20px); overflow-y: auto; }
 dialog::backdrop { background: rgb(29 33 31 / .35); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Análise */
+.bar-fill.income { background: var(--income); }
+.table-wrap { overflow-x: auto; margin: 0 -16px; padding: 0 16px; -webkit-overflow-scrolling: touch; }
+table.data { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; min-width: 100%; }
+table.data th { font-weight: 500; color: var(--secondary); font-size: 12px; text-align: right; padding: 6px 8px; white-space: nowrap; }
+table.data td { text-align: right; padding: 7px 8px; border-top: 1px solid var(--border); white-space: nowrap; }
+table.data th:first-child, table.data td:first-child { text-align: left; position: sticky; left: 0; background: var(--card); white-space: normal; min-width: 110px; }
+table.data tfoot td { font-weight: 600; }
+table.data .strong { font-weight: 600; }
+table.data .good { color: var(--income); }
+table.data .bad { color: var(--warning); }
+
+/* Cofres */
+.vault-row { display: grid; gap: 4px; }
+.vault-actions { display: flex; gap: 16px; padding: 0 4px; }
+.link.danger { color: var(--warning); }

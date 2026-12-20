@@ -16,16 +16,74 @@ export function totals(entries) {
   return { ...sum, savings: sum.income - sum.expense };
 }
 
-/** Despesas por categoria, da maior para a menor. */
-export function expensesByCategory(entries) {
+export const NO_CATEGORY = 'Sem categoria';
+export const NO_PERSON = 'Sem pessoa';
+
+const categoryOf = (entry) => entry.category.trim() || NO_CATEGORY;
+const byName = (a, b) => a.localeCompare(b, 'pt');
+const add = (map, key, cents) => map.set(key, (map.get(key) ?? 0) + cents);
+
+/** Valores de um tipo (`expense` ou `income`) por categoria, do maior para o menor. */
+export function byCategory(entries, kind) {
   const sums = new Map();
-  for (const entry of entries) {
-    if (entry.kind !== 'expense') continue;
-    const name = entry.category.trim() || 'Sem categoria';
-    sums.set(name, (sums.get(name) ?? 0) + entry.amountCents);
-  }
+  for (const entry of entries) if (entry.kind === kind) add(sums, categoryOf(entry), entry.amountCents);
   return [...sums].map(([name, cents]) => ({ name, cents }))
-    .sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name, 'pt'));
+    .sort((a, b) => b.cents - a.cents || byName(a.name, b.name));
+}
+
+/** Despesas por categoria, da maior para a menor. */
+export const expensesByCategory = (entries) => byCategory(entries, 'expense');
+
+/**
+ * Tabela categoria × pessoa. Igual a `CategoryAnalysis.byCategoryAndPerson` no Mac.
+ *
+ * @param people `Map` de id para pessoa (as eliminadas contam como "Sem pessoa")
+ * @returns `{ people, rows: [{ category, byPerson: Map, total }], personTotals: Map, total }`
+ */
+export function byCategoryAndPerson(entries, people, kind) {
+  const cells = new Map();
+  const personTotals = new Map();
+  for (const entry of entries) {
+    if (entry.kind !== kind) continue;
+    const person = people.get(entry.personId);
+    const name = person && !person.isDeleted ? person.name : NO_PERSON;
+    const category = categoryOf(entry);
+    if (!cells.has(category)) cells.set(category, new Map());
+    add(cells.get(category), name, entry.amountCents);
+    add(personTotals, name, entry.amountCents);
+  }
+  const rows = [...cells].map(([category, byPerson]) => ({
+    category, byPerson, total: [...byPerson.values()].reduce((sum, cents) => sum + cents, 0),
+  })).sort((a, b) => b.total - a.total || byName(a.category, b.category));
+  const ordered = [...personTotals.keys()].sort((a, b) => personTotals.get(b) - personTotals.get(a) || byName(a, b));
+  const total = [...personTotals.values()].reduce((sum, cents) => sum + cents, 0);
+  return { people: ordered, rows, personTotals, total };
+}
+
+/** Cada categoria mês a mês num ano: `[{ category, months: [12 valores], total }]`, da maior para a menor. */
+export function monthlyByCategory(entries, kind, year) {
+  const sums = new Map();
+  for (const entry of inPeriod(entries, year)) {
+    if (entry.kind !== kind) continue;
+    const category = categoryOf(entry);
+    if (!sums.has(category)) sums.set(category, new Array(12).fill(0));
+    sums.get(category)[lisbonDate(entry.date).month - 1] += entry.amountCents;
+  }
+  return [...sums].map(([category, months]) => ({ category, months, total: months.reduce((a, b) => a + b, 0) }))
+    .sort((a, b) => b.total - a.total || byName(a.category, b.category));
+}
+
+/**
+ * Cada categoria em dois anos (o ano inteiro ou o mesmo mês): `[{ category, current, previous }]`,
+ * ordenadas pelo maior dos dois valores.
+ */
+export function betweenYears(entries, kind, year, otherYear, month = null) {
+  const totalsOf = (y) => new Map(byCategory(inPeriod(entries, y, month), kind).map(({ name, cents }) => [name, cents]));
+  const current = totalsOf(year);
+  const previous = totalsOf(otherYear);
+  return [...new Set([...current.keys(), ...previous.keys()])]
+    .map((category) => ({ category, current: current.get(category) ?? 0, previous: previous.get(category) ?? 0 }))
+    .sort((a, b) => Math.max(b.current, b.previous) - Math.max(a.current, a.previous) || byName(a.category, b.category));
 }
 
 /** Anos com movimentos, do mais recente para o mais antigo, sempre com o atual. */
