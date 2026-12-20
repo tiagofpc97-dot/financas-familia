@@ -60,16 +60,20 @@ export function put(book, name, record, now = nowInSeconds()) {
   return saved;
 }
 
-/** Conteúdo de um ficheiro do cofre, por cifrar: texto `.jsonl` por coleção. */
-export function encodeBook(book) {
+/** Secção com a cópia autenticada do cabeçalho do cofre (ver `VaultStorage.swift`). */
+export const HEADER_SECTION = '_chave';
+
+/** Conteúdo de um ficheiro do cofre, por cifrar: texto `.jsonl` por coleção e o cabeçalho. */
+export function encodeBook(book, header = null) {
   const sections = {};
+  if (header) sections[HEADER_SECTION] = JSON.stringify(header);
   for (const name of Object.keys(COLLECTIONS)) {
     if (book[name].size > 0) sections[name] = encodeLines(book[name].values());
   }
   return JSON.stringify(sections);
 }
 
-/** Interpreta o conteúdo decifrado de um ficheiro do cofre. */
+/** Interpreta o conteúdo decifrado de um ficheiro do cofre. `header` é o texto da cópia do cabeçalho. */
 export function decodeBook(text) {
   const sections = JSON.parse(text);
   const book = emptyBook();
@@ -83,5 +87,5 @@ export function decodeBook(text) {
       if (!current || isNewer(record, current)) book[name].set(record.id, record);
     }
   }
-  return { book, skipped };
+  return { book, skipped, header: sections[HEADER_SECTION] ?? null };
 }

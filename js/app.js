@@ -178,5 +178,15 @@ async function start() {
   });
 }
 
+// Se os dados guardados neste iPhone estiverem estragados, a app não fica bloqueada para sempre:
+// pode apagá-los e voltar a carregar o cofre do iCloud.
 start().catch((error) => root.replaceChildren(h('div', { class: 'welcome stack' },
-  h('h1', {}, 'Não foi possível abrir'), h('p', {}, error.message))));
+  h('h1', {}, 'Não foi possível abrir'), h('p', {}, error.message),
+  window.top === window.self && h('button', {
+    type: 'button', class: 'button danger',
+    onclick: async () => {
+      if (!confirm('Apagar os dados deste iPhone? O cofre no iCloud não é alterado, mas as alterações que ainda não foram guardadas lá perdem-se.')) return;
+      await ledger.forget();
+      location.reload();
+    },
+  }, 'Apagar dados deste iPhone e recomeçar'))));

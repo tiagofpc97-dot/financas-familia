@@ -10,7 +10,7 @@ import * as database from './database.js';
 import { active, decodeBook, emptyBook, encodeBook, mergeInto, missingIn, put } from './book.js';
 import { missingEntries } from './recurring.js';
 import { sanitize } from './records.js';
-import { isVaultFileName, openData, parseVaultFile, sameVault, sealFile, unlock, VaultError, vaultFileName } from './vault.js';
+import { changedAt, innerHeader, openData, parseVaultFile, sealFile, unlock, VaultError, vaultFileName } from './vault.js';
 
 export class Ledger {
   /** `null` (por configurar) ou `icloud`. */
@@ -65,9 +65,11 @@ export class Ledger {
   async connect(files, passphrase) {
     const parsed = files.map((file) => parseVaultFile(file.text));
     if (parsed.length === 0) throw new VaultError('Ainda não há nenhum cofre. Crie-o primeiro na app do Mac, em Definições.');
-    const { header } = parsed[0];
-    const key = await unlock(header, passphrase);
-    const { book: theirs } = await this.#openAll(parsed, key, header);
+    const { key, header: opener } = await unlockAny(parsed, passphrase);
+    const opened = await this.#openAll(parsed, key, opener);
+    if (opened.rejected === parsed.length) throw new VaultError('O ficheiro do cofre está danificado ou foi alterado.');
+    const { book: theirs } = opened;
+    const header = opened.header;
 
     const book = emptyBook();
     mergeInto(book, theirs);
@@ -119,17 +121,20 @@ export class Ledger {
     }
     const opened = await this.#openAll(parsed, this.#key, this.#header);
     const theirs = opened.book;
+    const adopted = opened.header !== this.#header;
     const rejected = opened.rejected + unreadable;
     if (parsed.length === 0 || opened.rejected === parsed.length) {
       throw new VaultError('O ficheiro está danificado ou é de outro cofre. Para mudar de cofre, use as Definições.');
     }
     await this.#exclusive(async () => {
       mergeInto(this.book, theirs);
+      // A palavra-passe mudou noutro dispositivo: este passa a usar o cabeçalho novo.
+      if (adopted) this.#header = opened.header;
       // O que o ficheiro do Mac ainda não tem continua por guardar.
       this.pending = missingIn(theirs, this.book);
       this.lastSync = Date.now();
       await this.#generateRecurring();
-      await this.#persist({ lastSync: this.lastSync });
+      await this.#persist(adopted ? { lastSync: this.lastSync, header: this.#header } : { lastSync: this.lastSync });
     });
     this.#warn(rejected);
     this.#onChange();
@@ -155,17 +160,26 @@ export class Ledger {
     if (rejected > 0) this.notice = `Por segurança, ${rejected} ficheiro(s) do cofre não foram lidos (alterados ou de outro cofre).`;
   }
 
-  /** Decifra vários ficheiros. Os que não abrem são contados, sem impedir a leitura dos outros. */
-  async #openAll(parsed, key, header) {
+  /**
+   * Decifra vários ficheiros. Os que não abrem com a chave são de outro cofre ou foram alterados:
+   * são contados, sem impedir a leitura dos outros.
+   *
+   * Devolve também o cabeçalho mais recente encontrado dentro da parte cifrada (ou `current`, se
+   * nenhum for mais recente: os ficheiros antigos não têm essa cópia).
+   */
+  async #openAll(parsed, key, current) {
     const book = emptyBook();
     let rejected = 0;
+    let header = current;
     for (const file of parsed) {
       try {
-        if (!sameVault(file.header, header)) throw new VaultError();
-        mergeInto(book, decodeBook(await openData(key, file.data)).book);
+        const decoded = decodeBook(await openData(key, file.data));
+        mergeInto(book, decoded.book);
+        const inner = innerHeader(decoded.header);
+        if (inner && changedAt(inner) > changedAt(header)) header = inner;
       } catch { rejected += 1; }
     }
-    return { book, rejected };
+    return { book, rejected, header };
   }
 
   #stage(collection, record) {
@@ -188,7 +202,7 @@ export class Ledger {
 
   async #persist(extra = {}) {
     const changes = new Map(this.pending);
-    this.#sealed = await sealFile(this.#key, this.#header, encodeBook(this.book));
+    this.#sealed = await sealFile(this.#key, this.#header, encodeBook(this.book, this.#header));
     this.#sealedChanges = changes;
     await database.save({ sealed: this.#sealed, pending: [...this.pending], ...extra });
     this.#onChange();
@@ -202,3 +216,20 @@ export class Ledger {
   }
 }
 
+/**
+ * Abre a chave com a palavra-passe e devolve-a com o cabeçalho que a abriu, experimentando os cabeçalhos dos ficheiros escolhidos, do mais
+ * recente para o mais antigo (depois de uma mudança de palavra-passe, os ficheiros antigos ainda
+ * têm o cabeçalho anterior).
+ */
+async function unlockAny(parsed, passphrase) {
+  const headers = [];
+  for (const { header } of parsed) {
+    if (!headers.some((known) => known.sal === header.sal && known.chaveProtegida === header.chaveProtegida)) headers.push(header);
+  }
+  headers.sort((a, b) => changedAt(b) - changedAt(a));
+  let lastError = new VaultError('A palavra-passe não abre este cofre.');
+  for (const header of headers.slice(0, 5)) {
+    try { return { key: await unlock(header, passphrase), header }; } catch (error) { lastError = error; }
+  }
+  throw lastError;
+}

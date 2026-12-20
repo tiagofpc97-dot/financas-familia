@@ -44,12 +44,34 @@ export function parseVaultFile(text) {
     throw new VaultError('Este ficheiro não é um cofre da Finanças Família.');
   }
   if (file.versao !== VERSION) throw new VaultError('Este cofre foi criado por uma versão mais recente. Atualize a app.');
-  const { sal, iteracoes, chaveProtegida } = file.chave;
-  return { header: { sal, iteracoes, chaveProtegida }, data: file.dados };
+  return { header: cleanHeader(file.chave), data: file.dados };
 }
 
-/** Indica se dois ficheiros são do mesmo cofre. */
-export const sameVault = (a, b) => a.chaveProtegida === b.chaveProtegida && a.sal === b.sal;
+/** Só os campos conhecidos do cabeçalho. `alteradaEm` falta nos cofres antigos. */
+function cleanHeader({ sal, iteracoes, chaveProtegida, alteradaEm }) {
+  const header = { sal, iteracoes, chaveProtegida };
+  if (Number.isInteger(alteradaEm) && alteradaEm >= 0) header.alteradaEm = alteradaEm;
+  return header;
+}
+
+/** Data da palavra-passe de um cabeçalho (os antigos contam como 0). */
+export const changedAt = (header) => header.alteradaEm ?? 0;
+
+/**
+ * Lê a cópia do cabeçalho guardada dentro da parte cifrada (`_chave`), se for válida.
+ * Só quem tem a chave de dados a consegue escrever, por isso serve para adotar uma palavra-passe nova.
+ */
+export function innerHeader(text) {
+  if (typeof text !== 'string') return null;
+  try {
+    const header = cleanHeader(JSON.parse(text));
+    const salt = fromBase64(header.sal);
+    const wrapped = fromBase64(header.chaveProtegida);
+    const valid = salt.length === 16 && wrapped.length === NONCE_BYTES + 32 + 16
+      && Number.isInteger(header.iteracoes) && header.iteracoes >= MIN_ITERATIONS && header.iteracoes <= MAX_ITERATIONS;
+    return valid ? header : null;
+  } catch { return null; }
+}
 
 /** Decifra `nonce + conteúdo + selo`. Falha se alguma coisa tiver sido alterada. */
 async function decrypt(key, combined, context) {
