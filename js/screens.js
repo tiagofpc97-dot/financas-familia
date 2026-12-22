@@ -4,7 +4,8 @@ import { formatDay, formatMoney, formatWholeMoney, lisbonDate, MONTHS } from './
 import { ENTRY_KINDS } from './records.js';
 import { availableYears, betweenYears, byCategory, byCategoryAndPerson, expensesByCategory, inPeriod, monthlyByCategory, totals } from './summary.js';
 
-const byDate = (a, b) => b.date - a.date || b.updatedAt - a.updatedAt;
+/** Do mais recente para o mais antigo; com a mesma data, o alterado há menos tempo e, por fim, o id. */
+const byDate = (a, b) => b.date - a.date || b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /** Escolha do mês e do ano. `month` é `null` para o ano inteiro. */
 function periodPicker(ledger, view, refresh) {
