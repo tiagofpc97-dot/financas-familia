@@ -1,27 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="ouro" x1="250" y1="780" x2="760" y2="260" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#9A8660"/>
-      <stop offset="0.45" stop-color="#C4AD7E"/>
-      <stop offset="1" stop-color="#EFE5CB"/>
-    </linearGradient>
-  </defs>
   <rect width="1024" height="1024" fill="#1F3A2C"/>
-  <!-- Folha centrada e um pouco maior (o centro original era 496,528). -->
-  <g transform="translate(512 512) scale(1.12) translate(-496 -528)">
-  <!-- Pé da folha -->
-  <path d="M352 672 L250 774" stroke="url(#ouro)" stroke-width="30" stroke-linecap="round" fill="none"/>
-  <!-- Folha -->
-  <path d="M332 692 C300 520 380 330 742 282 C700 640 520 720 332 692 Z" fill="url(#ouro)"/>
-  <!-- Nervura central e secundárias, no verde do fundo -->
-  <g stroke="#173024" stroke-linecap="round" fill="none">
-    <path d="M352 672 C470 560 590 430 700 322" stroke-width="16"/>
-    <path d="M430 596 C420 540 430 490 452 452" stroke-width="10"/>
-    <path d="M430 596 C490 606 545 600 590 582" stroke-width="10"/>
-    <path d="M520 506 C515 455 528 412 552 380" stroke-width="10"/>
-    <path d="M520 506 C575 512 622 502 660 484" stroke-width="10"/>
-    <path d="M608 418 C612 385 625 360 640 342" stroke-width="9"/>
-    <path d="M608 418 C645 418 676 410 700 398" stroke-width="9"/>
-  </g>
+  <g transform="translate(512 512) scale(8.2) translate(-50 -50.4)">
+    <!-- Casa, com as duas barras mais baixas recortadas -->
+    <path fill="#FBFAF7" fill-rule="evenodd" d="M15 47 Q15 43 18 40.5 L43.5 18.5 Q50 13 56.5 18.5 L82 40.5 Q85 43 85 47 V76 Q85 85 76 85 H24 Q15 85 15 76 Z M31 60 H36 Q39 60 39 63 V72 Q39 75 36 75 H31 Q28 75 28 72 V63 Q28 60 31 60 Z M47.5 51 H52.5 Q55.5 51 55.5 54 V72 Q55.5 75 52.5 75 H47.5 Q44.5 75 44.5 72 V54 Q44.5 51 47.5 51 Z"/>
+    <!-- Barra mais alta, dourada -->
+    <path fill="#D9B46A" d="M64 42 H69 Q72 42 72 45 V72 Q72 75 69 75 H64 Q61 75 61 72 V45 Q61 42 64 42 Z"/>
   </g>
 </svg>
