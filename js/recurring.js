@@ -42,6 +42,7 @@ export async function missingEntries(rules, entries, now = Date.now() / 1000) {
           };
           if (rule.accountId) entry.accountId = rule.accountId;
           if (rule.personId) entry.personId = rule.personId;
+          if (rule.subcategory) entry.subcategory = rule.subcategory;
           result.push(entry);
         }
       }

@@ -34,9 +34,10 @@ const COMMON = { id: 'uuid', updatedAt: 'stamp', isDeleted: 'flag' };
 export const COLLECTIONS = {
   dispositivo: {
     ...COMMON, kind: 'kind', amountCents: 'cents', date: 'date', category: 'text', note: 'text',
-    accountId: 'uuid?', personId: 'uuid?', projectId: 'uuid?',
+    accountId: 'uuid?', personId: 'uuid?', projectId: 'uuid?', subcategory: 'text?',
   },
-  categorias: { ...COMMON, name: 'text', kind: 'kind' },
+  // Com `parentId`, é uma subcategoria.
+  categorias: { ...COMMON, name: 'text', kind: 'kind', parentId: 'uuid?' },
   contas: { ...COMMON, name: 'text', initialBalanceCents: 'cents' },
   transferencias: {
     ...COMMON, fromAccountId: 'uuid', toAccountId: 'uuid', amountCents: 'cents', date: 'date', note: 'text',
@@ -46,9 +47,10 @@ export const COLLECTIONS = {
   recorrentes: {
     ...COMMON, kind: 'kind', amountCents: 'cents', category: 'text', note: 'text', accountId: 'uuid?',
     personId: 'uuid?', dayOfMonth: 'day', startDate: 'date', endDate: 'date?', isActive: 'flag',
+    subcategory: 'text?',
   },
   objetivos: { ...COMMON, name: 'text', targetCents: 'cents', savedCents: 'cents', targetDate: 'date?' },
-  regras: { ...COMMON, keyword: 'text', categoryName: 'text', kind: 'kind' },
+  regras: { ...COMMON, keyword: 'text', categoryName: 'text', kind: 'kind', subcategoryName: 'text?' },
   projetos: {
     ...COMMON, name: 'text', note: 'text', budgetCents: 'cents?', startDate: 'date?', endDate: 'date?',
     isCompleted: 'flag',

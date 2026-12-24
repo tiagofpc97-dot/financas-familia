@@ -2,7 +2,10 @@
 import { h, select } from './dom.js';
 import { formatDay, formatMoney, formatWholeMoney, lisbonDate, MONTHS } from './format.js';
 import { ENTRY_KINDS } from './records.js';
-import { availableYears, betweenYears, byCategory, byCategoryAndPerson, expensesByCategory, inPeriod, monthlyByCategory, totals } from './summary.js';
+import {
+  availableYears, betweenYears, byCategory, byCategoryAndPerson, bySubcategory, categoryNames, expensesByCategory,
+  filterEntries, inPeriod, monthlyByCategory, NO_CATEGORY, NO_SUBCATEGORY, subcategoryNames, totals,
+} from './summary.js';
 
 /** Do mais recente para o mais antigo; com a mesma data, o alterado há menos tempo e, por fim, o id. */
 const byDate = (a, b) => b.date - a.date || b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -33,12 +36,15 @@ function categoryBars(categories, kind = 'expense') {
   });
 }
 
+/** Texto da categoria e da subcategoria, por exemplo "Casa › Água". */
+const categoryLabel = (entry) => [entry.category || NO_CATEGORY, entry.subcategory].filter(Boolean).join(' › ');
+
 /** Linha de um movimento. Tocar abre a edição. */
 function entryRow(ledger, entry, onOpen) {
   const person = entry.personId && ledger.book.pessoas.get(entry.personId);
   const details = [formatDay(entry.date), person && !person.isDeleted && person.name, entry.note].filter(Boolean).join(' · ');
   return h('button', { type: 'button', class: 'row', onclick: () => onOpen(entry) },
-    h('span', { class: 'row-text' }, h('strong', {}, entry.category || 'Sem categoria'), h('small', {}, details)),
+    h('span', { class: 'row-text' }, h('strong', {}, categoryLabel(entry)), h('small', {}, details)),
     h('span', { class: `amount ${entry.kind}` }, `${entry.kind === 'income' ? '+' : '−'}${formatMoney(entry.amountCents)}`));
 }
 
@@ -71,17 +77,20 @@ export function dashboard(ledger, view, refresh, onOpen) {
   ];
 }
 
-/** Lista de movimentos, com período, tipo e pesquisa. */
+/** Lista de movimentos, com período, tipo, categoria, subcategoria e pesquisa. */
 export function entriesScreen(ledger, view, refresh, onOpen) {
   const list = h('section', { class: 'card' });
-  const fold = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const all = ledger.list('dispositivo');
+  const categories = ledger.list('categorias');
+
+  // Uma escolha que deixou de existir (outro tipo, outro cofre) não pode ficar a esconder movimentos.
+  const names = categoryNames(categories, all, view.kind);
+  if (!names.includes(view.category)) view.category = '';
+  const subnames = view.category ? subcategoryNames(categories, all, view.category, view.kind) : [];
+  if (![NO_SUBCATEGORY, ...subnames].includes(view.subcategory) || subnames.length === 0) view.subcategory = '';
 
   const fill = () => {
-    const query = fold(view.search);
-    const found = inPeriod(ledger.list('dispositivo'), view.year, view.month)
-      .filter((entry) => !view.kind || entry.kind === view.kind)
-      .filter((entry) => !query || fold(`${entry.category} ${entry.note}`).includes(query))
-      .sort(byDate);
+    const found = filterEntries(inPeriod(all, view.year, view.month), view).sort(byDate);
     list.replaceChildren(
       h('p', { class: 'muted' }, found.length === 1 ? '1 movimento' : `${found.length} movimentos`),
       ...found.map((entry) => entryRow(ledger, entry, onOpen)),
@@ -93,11 +102,18 @@ export function entriesScreen(ledger, view, refresh, onOpen) {
     h('header', {}, h('h1', {}, 'Movimentos'), periodPicker(ledger, view, refresh)),
     h('div', { class: 'filters' },
       h('input', {
-        type: 'search', placeholder: 'Categoria ou nota', 'aria-label': 'Pesquisar', value: view.search,
+        type: 'search', placeholder: 'Pesquisar', 'aria-label': 'Pesquisar', value: view.search,
         oninput: (event) => { view.search = event.target.value; fill(); },
       }),
-      select({ 'aria-label': 'Tipo', onchange: (event) => { view.kind = event.target.value; fill(); } },
+      select({ 'aria-label': 'Tipo', onchange: (event) => { view.kind = event.target.value; refresh(); } },
         [['', 'Todos'], ...Object.entries(ENTRY_KINDS).map(([kind, { plural }]) => [kind, plural])], view.kind)),
+    h('div', { class: 'filters split' },
+      select({ 'aria-label': 'Categoria',
+        onchange: (event) => { view.category = event.target.value; view.subcategory = ''; refresh(); } },
+      [['', 'Categoria'], ...names.map((name) => [name, name])], view.category),
+      subnames.length > 0 && select({ 'aria-label': 'Subcategoria',
+        onchange: (event) => { view.subcategory = event.target.value; fill(); } },
+      [['', 'Subcategoria'], ...[...subnames, NO_SUBCATEGORY].map((name) => [name, name])], view.subcategory)),
     list,
   ];
 }
@@ -127,10 +143,21 @@ function difference(current, previous, kind) {
   return [[`${sign}${formatMoney(Math.abs(delta))}`, tone], [percent, tone]];
 }
 
-/** Análise por categoria: distribuição, por pessoa, ao longo do ano e entre anos. */
+/**
+ * Análise por categoria: distribuição, por pessoa, ao longo do ano e entre anos.
+ * Escolhendo uma categoria, mostra o mesmo para as suas subcategorias.
+ */
 export function analysisScreen(ledger, view, refresh) {
-  const entries = ledger.list('dispositivo');
+  const all = ledger.list('dispositivo');
   const kind = view.analysisKind;
+  const categories = ledger.list('categorias');
+  const divisible = categoryNames(categories, all, kind)
+    .filter((name) => subcategoryNames(categories, all, name, kind).length > 0);
+  if (!divisible.includes(view.analysisCategory)) view.analysisCategory = '';
+  const chosen = view.analysisCategory;
+  const entries = chosen ? bySubcategory(all, chosen) : all;
+  const column = chosen ? 'Subcategoria' : 'Categoria';
+  const phrase = chosen ? `por subcategoria de “${chosen}”` : 'por categoria';
   const plural = kind === 'income' ? 'Receitas' : 'Despesas';
   const none = h('p', { class: 'muted' }, `Sem ${plural.toLowerCase()} neste período.`);
   const label = view.month ? `${MONTHS[view.month - 1]} de ${view.year}` : String(view.year);
@@ -139,7 +166,7 @@ export function analysisScreen(ledger, view, refresh) {
   const shares = byCategory(period, kind);
   const people = byCategoryAndPerson(period, ledger.book.pessoas, kind);
   const monthly = monthlyByCategory(entries, kind, view.year);
-  const years = availableYears(entries, lisbonDate(Date.now() / 1000).year).filter((year) => year !== view.year);
+  const years = availableYears(all, lisbonDate(Date.now() / 1000).year).filter((year) => year !== view.year);
   if (!years.includes(view.year - 1)) years.push(view.year - 1);
   years.sort((a, b) => b - a);
   const otherYear = years.includes(view.otherYear) ? view.otherYear : view.year - 1;
@@ -152,20 +179,23 @@ export function analysisScreen(ledger, view, refresh) {
         h('input', { type: 'radio', name: 'analysis-kind', value, checked: kind === value,
           onchange: () => { view.analysisKind = value; refresh(); } }),
         h('span', {}, text)))),
+    divisible.length > 0 && select({ 'aria-label': 'Categoria',
+      onchange: (event) => { view.analysisCategory = event.target.value; refresh(); } },
+    [['', 'Todas as categorias'], ...divisible.map((name) => [name, `${name}, por subcategoria`])], chosen),
     h('section', { class: 'card' },
-      h('h2', {}, `${plural} por categoria`), h('p', { class: 'muted' }, label),
+      h('h2', {}, `${plural} ${phrase}`), h('p', { class: 'muted' }, label),
       shares.length === 0 ? none : categoryBars(shares, kind)),
     h('section', { class: 'card' },
-      h('h2', {}, `${plural} por categoria e pessoa`), h('p', { class: 'muted' }, label),
+      h('h2', {}, `${plural} ${phrase} e pessoa`), h('p', { class: 'muted' }, label),
       people.rows.length === 0 ? none : table(
-        ['Categoria', ...people.people, 'Total'],
+        [column, ...people.people, 'Total'],
         people.rows.map((row) => [row.category, ...people.people.map((name) => dash(row.byPerson.get(name) ?? 0)), [formatMoney(row.total), 'strong']]),
         [['Total', 'muted'], ...people.people.map((name) => formatMoney(people.personTotals.get(name))), [formatMoney(people.total), 'strong']],
       )),
     h('section', { class: 'card' },
-      h('h2', {}, `${plural} ao longo de ${view.year}`), h('p', { class: 'muted' }, 'Cada categoria mês a mês'),
+      h('h2', {}, `${plural} ao longo de ${view.year}`), h('p', { class: 'muted' }, `Cada ${column.toLowerCase()} mês a mês`),
       monthly.length === 0 ? none : table(
-        ['Categoria', ...SHORT_MONTHS, 'Total'],
+        [column, ...SHORT_MONTHS, 'Total'],
         monthly.map((row) => [row.category, ...row.months.map((cents) => dash(cents, formatWholeMoney)), [formatWholeMoney(row.total), 'strong']]),
       )),
     h('section', { class: 'card stack' },
@@ -175,7 +205,7 @@ export function analysisScreen(ledger, view, refresh) {
         select({ 'aria-label': 'Ano de comparação', onchange: (event) => { view.otherYear = Number(event.target.value); refresh(); } },
           years.map((year) => [year, year]), otherYear)),
       compared.length === 0 ? none : table(
-        ['Categoria', String(otherYear), String(view.year), 'Diferença', '%'],
+        [column, String(otherYear), String(view.year), 'Diferença', '%'],
         compared.map((row) => [row.category, [formatMoney(row.previous), 'muted'], formatMoney(row.current),
           ...difference(row.current, row.previous, kind)]),
       )),

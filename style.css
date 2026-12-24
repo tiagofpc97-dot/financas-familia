@@ -52,6 +52,7 @@ input:not([type=radio], [type=file]), select { width: 100%; min-height: 44px; pa
   border: 1px solid var(--border); border-radius: 9px; -webkit-appearance: none; appearance: none; }
 select { padding-right: 32px; background: var(--card) url(icons/chevron.svg) no-repeat right 12px center; }
 .period select, .filters select { width: auto; }
+.filters.split select { flex: 1; min-width: 0; }
 .field { display: grid; gap: 5px; }
 .field > span { font-size: 14px; color: var(--secondary); }
 input.amount-input { font-size: 28px; font-weight: 600; }

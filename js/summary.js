@@ -17,11 +17,53 @@ export function totals(entries) {
 }
 
 export const NO_CATEGORY = 'Sem categoria';
+export const NO_SUBCATEGORY = 'Sem subcategoria';
 export const NO_PERSON = 'Sem pessoa';
 
 const categoryOf = (entry) => entry.category.trim() || NO_CATEGORY;
 const byName = (a, b) => a.localeCompare(b, 'pt');
 const add = (map, key, cents) => map.set(key, (map.get(key) ?? 0) + cents);
+
+/** Compara nomes sem distinguir maiúsculas nem acentos, como `BudgetTracker.sameName` no Mac. */
+export const fold = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
+
+/** Movimentos de uma categoria com a subcategoria no lugar dela. Igual a `CategoryAnalysis.bySubcategory`. */
+export const bySubcategory = (entries, category) => entries
+  .filter((entry) => fold(entry.category) === fold(category))
+  .map((entry) => ({ ...entry, category: entry.subcategory || NO_SUBCATEGORY }));
+
+/** Nomes sem repetições, por ordem alfabética. */
+const uniqueNames = (names) => [...new Set(names.filter(Boolean))].sort(byName);
+
+/** Categorias para filtrar: as definidas mais as usadas nos movimentos. Sem `kind`, junta todos os tipos. */
+export const categoryNames = (categories, entries, kind = '') => uniqueNames([
+  ...categories.filter((item) => !item.parentId && (!kind || item.kind === kind)).map(({ name }) => name),
+  ...entries.filter((entry) => !kind || entry.kind === kind).map((entry) => entry.category.trim()),
+]);
+
+/** Subcategorias definidas de uma categoria. */
+export function definedSubcategories(categories, category, kind = '') {
+  const parents = new Set(categories
+    .filter((item) => !item.parentId && (!kind || item.kind === kind) && fold(item.name) === fold(category))
+    .map(({ id }) => id));
+  return uniqueNames(categories.filter((item) => parents.has(item.parentId)).map(({ name }) => name));
+}
+
+/** Subcategorias para filtrar: as definidas mais as usadas nos movimentos dessa categoria. */
+export const subcategoryNames = (categories, entries, category, kind = '') => uniqueNames([
+  ...definedSubcategories(categories, category, kind),
+  ...entries.filter((entry) => (!kind || entry.kind === kind) && fold(entry.category) === fold(category))
+    .map((entry) => entry.subcategory),
+]);
+
+/** Filtro da lista de movimentos. Igual a `EntryFilter` no Mac. Critérios vazios aceitam tudo. */
+export function filterEntries(entries, { kind = '', category = '', subcategory = '', search = '' }) {
+  const query = fold(search);
+  return entries.filter((entry) => (!kind || entry.kind === kind)
+    && (!category || fold(entry.category) === fold(category))
+    && (!subcategory || fold(entry.subcategory || NO_SUBCATEGORY) === fold(subcategory))
+    && (!query || fold(`${entry.category} ${entry.subcategory ?? ''} ${entry.note}`).includes(query)));
+}
 
 /** Valores de um tipo (`expense` ou `income`) por categoria, do maior para o menor. */
 export function byCategory(entries, kind) {

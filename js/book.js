@@ -10,12 +10,19 @@ const nowInSeconds = () => Date.now() / 1000;
 /** Uma data de alteração muito no futuro não é de confiança. */
 const isTrusted = (record, now) => record.updatedAt <= now + MAX_CLOCK_SKEW;
 
-/** Indica se `candidate` deve substituir `current`. Em empate, ganha a eliminação. */
+/** O registo tem o campo das subcategorias (ver `SyncRecord.hasSubcategoryData`). */
+const hasSubcategoryData = (record) => Boolean(record.subcategory ?? record.subcategoryName ?? record.parentId);
+
+/**
+ * Indica se `candidate` deve substituir `current`. Em empate, ganha a eliminação e, a seguir, a versão com
+ * subcategoria: as versões até à 2.4 do Mac regravam os registos sem ela e com a mesma data.
+ */
 export function isNewer(candidate, current, now = nowInSeconds()) {
   const trusted = isTrusted(candidate, now);
   if (trusted !== isTrusted(current, now)) return trusted;
   if (candidate.updatedAt !== current.updatedAt) return candidate.updatedAt > current.updatedAt;
-  return candidate.isDeleted && !current.isDeleted;
+  if (candidate.isDeleted !== current.isDeleted) return candidate.isDeleted;
+  return hasSubcategoryData(candidate) && !hasSubcategoryData(current);
 }
 
 /** Livro vazio. */

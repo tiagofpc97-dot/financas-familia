@@ -2,6 +2,7 @@
 import { field, h, select } from './dom.js';
 import { editableMoney, fromInputDate, parseMoney, toInputDate } from './format.js';
 import { ENTRY_KINDS } from './records.js';
+import { definedSubcategories, NO_SUBCATEGORY } from './summary.js';
 
 const byName = (a, b) => a.name.localeCompare(b.name, 'pt');
 
@@ -21,11 +22,22 @@ export function entryForm(ledger, entry, onDone) {
 
   // Só se podem escolher categorias criadas pelo utilizador, como no Mac.
   const categoryField = h('div');
+  const subcategoryField = h('div');
   let category;
+  let subcategory;
+  /** Subcategorias da categoria escolhida. A do movimento fica na lista mesmo que já tenha sido eliminada. */
+  const fillSubcategories = (selected) => {
+    const names = category.value ? definedSubcategories(ledger.list('categorias'), category.value, kind) : [];
+    const own = entry?.subcategory;
+    if (own && category.value === entry.category && kind === entry.kind && !names.includes(own)) names.push(own);
+    subcategory = select({}, [['', NO_SUBCATEGORY], ...names.map((name) => [name, name])], names.includes(selected) ? selected : '');
+    subcategoryField.replaceChildren(...(names.length ? [field('Subcategoria', subcategory)] : []));
+  };
   const fillCategories = () => {
-    const names = ledger.list('categorias').filter((item) => item.kind === kind).sort(byName).map(({ name }) => [name, name]);
-    category = select({}, [['', names.length ? 'Escolher…' : 'Sem categorias: crie-as no Mac'], ...names], category?.value ?? entry?.category);
+    const names = ledger.list('categorias').filter((item) => item.kind === kind && !item.parentId).sort(byName).map(({ name }) => [name, name]);
+    category = select({ onchange: () => fillSubcategories(subcategory.value) }, [['', names.length ? 'Escolher…' : 'Sem categorias: crie-as no Mac'], ...names], category?.value ?? entry?.category);
     categoryField.replaceChildren(field('Categoria', category));
+    fillSubcategories(subcategory?.value ?? entry?.subcategory);
   };
   fillCategories();
 
@@ -56,6 +68,7 @@ export function entryForm(ledger, entry, onDone) {
     if (!category.value) { error.textContent = 'Escolha uma categoria.'; return; }
     const record = {
       ...entry, id: entry?.id ?? crypto.randomUUID().toUpperCase(), kind, amountCents, category: category.value,
+      subcategory: subcategory.value || undefined,
       note: note.value.trim(),
       // Sem mudar o dia, mantém a hora original.
       date: entry && toInputDate(entry.date) === date.value ? entry.date : day,
@@ -71,7 +84,7 @@ export function entryForm(ledger, entry, onDone) {
 
   return h('form', { class: 'stack', onsubmit: submit },
     h('h2', {}, entry ? 'Editar movimento' : 'Novo movimento'),
-    kinds, field('Valor (€)', amount), categoryField, field('Data', date), field('Nota (opcional)', note),
+    kinds, field('Valor (€)', amount), categoryField, subcategoryField, field('Data', date), field('Nota (opcional)', note),
     extras.map(({ element }) => element), error,
     h('button', { type: 'submit', class: 'button primary' }, entry ? 'Guardar' : 'Adicionar'),
     h('button', { type: 'button', class: 'button outline', onclick: onDone }, 'Cancelar'),
