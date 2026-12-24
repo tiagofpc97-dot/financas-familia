@@ -102,6 +102,16 @@ table.data tfoot td { font-weight: 600; }
 table.data .strong { font-weight: 600; }
 table.data .good { color: var(--income); }
 table.data .bad { color: var(--warning); }
+[hidden] { display: none !important; }
+.expander { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0; background: none; border: 0; text-align: left; }
+.expander::after { content: ''; flex: none; width: 6px; height: 6px; margin-right: 4px; border: solid var(--accent); border-width: 0 1.8px 1.8px 0;
+  transform: rotate(-45deg); }
+.expander[aria-expanded="true"]::after { transform: rotate(45deg); }
+.category.sub { padding-left: 16px; color: var(--secondary); }
+.category.sub strong { font-weight: 400; }
+.category.sub .bar-fill { opacity: .5; }
+table.data .sub td:first-child { padding-left: 24px; color: var(--secondary); }
+table.data .sub .strong { font-weight: 400; }
 
 /* Cofres */
 .vault-row { display: grid; gap: 4px; }

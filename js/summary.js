@@ -30,7 +30,29 @@ export const fold = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').trim(
 /** Movimentos de uma categoria com a subcategoria no lugar dela. Igual a `CategoryAnalysis.bySubcategory`. */
 export const bySubcategory = (entries, category) => entries
   .filter((entry) => fold(entry.category) === fold(category))
-  .map((entry) => ({ ...entry, category: entry.subcategory || NO_SUBCATEGORY }));
+  .map((entry) => ({ ...entry, category: entry.subcategory || NO_SUBCATEGORY, subcategory: null }));
+
+/**
+ * Movimentos das categorias que têm alguma subcategoria: `Map` de categoria para movimentos, já com a
+ * subcategoria no lugar dela. Igual a `CategoryAnalysis.divided`.
+ */
+export function divided(entries) {
+  const names = new Set(entries.filter((entry) => entry.subcategory).map(categoryOf));
+  const groups = new Map([...names].map((name) => [name, []]));
+  for (const entry of entries) {
+    groups.get(categoryOf(entry))?.push({ ...entry, category: entry.subcategory || NO_SUBCATEGORY, subcategory: null });
+  }
+  return groups;
+}
+
+/**
+ * Linhas das subcategorias de uma categoria, com o mesmo cálculo (`compute`) das linhas principais.
+ * Vazio se não houver nenhuma subcategoria. Igual a `CategoryAnalysis.children`.
+ */
+export function children(groups, category, compute) {
+  const rows = compute(groups.get(category) ?? []);
+  return rows.some((row) => (row.category ?? row.name) !== NO_SUBCATEGORY) ? rows : [];
+}
 
 /** Nomes sem repetições, por ordem alfabética. */
 const uniqueNames = (names) => [...new Set(names.filter(Boolean))].sort(byName);

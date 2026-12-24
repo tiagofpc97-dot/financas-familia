@@ -3,7 +3,7 @@ import { h, select } from './dom.js';
 import { formatDay, formatMoney, formatWholeMoney, lisbonDate, MONTHS } from './format.js';
 import { ENTRY_KINDS } from './records.js';
 import {
-  availableYears, betweenYears, byCategory, byCategoryAndPerson, bySubcategory, categoryNames, expensesByCategory,
+  availableYears, betweenYears, byCategory, byCategoryAndPerson, bySubcategory, categoryNames, children, divided, expensesByCategory,
   filterEntries, inPeriod, monthlyByCategory, NO_CATEGORY, NO_SUBCATEGORY, subcategoryNames, totals,
 } from './summary.js';
 
@@ -21,18 +21,22 @@ function periodPicker(ledger, view, refresh) {
 }
 
 /** Barras por categoria, com percentagem e valor. */
-function categoryBars(categories, kind = 'expense') {
+function categoryBars(categories, kind = 'expense', { inside = () => [], expand = null } = {}) {
   const largest = categories[0]?.cents || 1;
   const total = categories.reduce((sum, { cents }) => sum + cents, 0) || 1;
-  return categories.map(({ name, cents }) => {
+  const row = (name, cents, sub = false) => {
     const bar = h('span', { class: `bar-fill ${kind}` });
     // Pela API de estilos, porque a política de segurança não permite estilos no HTML.
     bar.style.width = `${Math.max(2, (cents / largest) * 100)}%`;
-    return h('div', { class: 'category' },
+    return h('div', { class: sub ? 'category sub' : 'category' },
       h('span', {}, name),
       h('span', { class: 'muted' }, `${Math.round((cents / total) * 100)}%`),
       h('strong', {}, formatMoney(cents)),
       h('span', { class: 'bar' }, bar));
+  };
+  return categories.flatMap(({ name, cents }) => {
+    const subrows = inside(name).map((item) => row(item.name, item.cents, true));
+    return [row(subrows.length > 0 ? expand(name, subrows) : name, cents), ...subrows];
   });
 }
 
@@ -122,12 +126,34 @@ export function entriesScreen(ledger, view, refresh, onOpen) {
 
 const SHORT_MONTHS = MONTHS.map((name) => name.slice(0, 3));
 
-/** Tabela com rolagem horizontal. `head` e `rows` são listas de células (texto ou `[texto, classe]`). */
-function table(head, rows, foot = null) {
+/**
+ * Nome de uma categoria que mostra ou esconde as linhas das subcategorias ao tocar.
+ * `open` guarda as que estão à vista, para se manterem ao mudar de período.
+ */
+function expander(open, key, name, rows) {
+  const show = () => { for (const row of rows) row.hidden = !open.has(key); };
+  show();
+  return h('button', { type: 'button', class: 'expander', 'aria-expanded': String(open.has(key)),
+    onclick: (event) => {
+      if (!open.delete(key)) open.add(key);
+      event.currentTarget.setAttribute('aria-expanded', String(open.has(key)));
+      show();
+    } }, name);
+}
+
+/**
+ * Tabela com rolagem horizontal. `head` e `rows` são listas de células (texto ou `[texto, classe]`).
+ * `inside(nome)` dá as linhas das subcategorias e `expand(nome, linhas)` o botão que as mostra.
+ */
+function table(head, rows, { foot = null, inside = () => [], expand = null } = {}) {
   const cell = (tag) => (value) => (Array.isArray(value) ? h(tag, { class: value[1] }, value[0]) : h(tag, {}, value));
+  const line = (row, sub = false) => h('tr', { class: sub && 'sub' }, row.map(cell('td')));
   return h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
     h('thead', {}, h('tr', {}, head.map(cell('th')))),
-    h('tbody', {}, rows.map((row) => h('tr', {}, row.map(cell('td'))))),
+    h('tbody', {}, rows.flatMap(([name, ...values]) => {
+      const subrows = inside(name).map((row) => line(row, true));
+      return [line([subrows.length > 0 ? expand(name, subrows) : name, ...values]), ...subrows];
+    })),
     foot && h('tfoot', {}, h('tr', {}, foot.map(cell('td'))))));
 }
 
@@ -163,14 +189,34 @@ export function analysisScreen(ledger, view, refresh) {
   const label = view.month ? `${MONTHS[view.month - 1]} de ${view.year}` : String(view.year);
   const period = inPeriod(entries, view.year, view.month);
 
-  const shares = byCategory(period, kind);
-  const people = byCategoryAndPerson(period, ledger.book.pessoas, kind);
-  const monthly = monthlyByCategory(entries, kind, view.year);
+  // Cada cartão calcula as linhas principais e, com os mesmos cálculos, as das subcategorias.
+  const sharesOf = (list) => byCategory(list, kind);
+  const peopleOf = (list) => byCategoryAndPerson(list, ledger.book.pessoas, kind);
+  const monthlyOf = (list) => monthlyByCategory(list, kind, view.year);
+  const inPeriodGroups = divided(period);
+  const groups = divided(entries);
+  /** Opções para expandir as categorias de um cartão. */
+  const expandable = (card, from, compute, cells = (row) => row) => ({
+    inside: (name) => children(from, name, compute).map(cells),
+    expand: (name, rows) => expander(view.expanded, `${card}|${name}`, name, rows),
+  });
+
+  const shares = sharesOf(period);
+  const people = peopleOf(period);
+  const monthly = monthlyOf(entries);
   const years = availableYears(all, lisbonDate(Date.now() / 1000).year).filter((year) => year !== view.year);
   if (!years.includes(view.year - 1)) years.push(view.year - 1);
   years.sort((a, b) => b - a);
   const otherYear = years.includes(view.otherYear) ? view.otherYear : view.year - 1;
-  const compared = betweenYears(entries, kind, view.year, otherYear, view.month);
+  const comparedOf = (list) => betweenYears(list, kind, view.year, otherYear, view.month);
+  const compared = comparedOf(entries);
+
+  const personCells = (row) => [row.category, ...people.people.map((name) => dash(row.byPerson.get(name) ?? 0)),
+    [formatMoney(row.total), 'strong']];
+  const monthCells = (row) => [row.category, ...row.months.map((cents) => dash(cents, formatWholeMoney)),
+    [formatWholeMoney(row.total), 'strong']];
+  const yearCells = (row) => [row.category, [formatMoney(row.previous), 'muted'], formatMoney(row.current),
+    ...difference(row.current, row.previous, kind)];
 
   return [
     h('header', {}, h('h1', {}, 'Análise'), periodPicker(ledger, view, refresh)),
@@ -184,19 +230,20 @@ export function analysisScreen(ledger, view, refresh) {
     [['', 'Todas as categorias'], ...divisible.map((name) => [name, `${name}, por subcategoria`])], chosen),
     h('section', { class: 'card' },
       h('h2', {}, `${plural} ${phrase}`), h('p', { class: 'muted' }, label),
-      shares.length === 0 ? none : categoryBars(shares, kind)),
+      shares.length === 0 ? none : categoryBars(shares, kind, expandable('share', inPeriodGroups, sharesOf))),
     h('section', { class: 'card' },
       h('h2', {}, `${plural} ${phrase} e pessoa`), h('p', { class: 'muted' }, label),
       people.rows.length === 0 ? none : table(
         [column, ...people.people, 'Total'],
-        people.rows.map((row) => [row.category, ...people.people.map((name) => dash(row.byPerson.get(name) ?? 0)), [formatMoney(row.total), 'strong']]),
-        [['Total', 'muted'], ...people.people.map((name) => formatMoney(people.personTotals.get(name))), [formatMoney(people.total), 'strong']],
+        people.rows.map(personCells),
+        { ...expandable('people', inPeriodGroups, (list) => peopleOf(list).rows, personCells),
+          foot: [['Total', 'muted'], ...people.people.map((name) => formatMoney(people.personTotals.get(name))), [formatMoney(people.total), 'strong']] },
       )),
     h('section', { class: 'card' },
       h('h2', {}, `${plural} ao longo de ${view.year}`), h('p', { class: 'muted' }, `Cada ${column.toLowerCase()} mês a mês`),
       monthly.length === 0 ? none : table(
         [column, ...SHORT_MONTHS, 'Total'],
-        monthly.map((row) => [row.category, ...row.months.map((cents) => dash(cents, formatWholeMoney)), [formatWholeMoney(row.total), 'strong']]),
+        monthly.map(monthCells), expandable('months', groups, monthlyOf, monthCells),
       )),
     h('section', { class: 'card stack' },
       h('h2', {}, `${plural} entre anos`),
@@ -206,8 +253,7 @@ export function analysisScreen(ledger, view, refresh) {
           years.map((year) => [year, year]), otherYear)),
       compared.length === 0 ? none : table(
         [column, String(otherYear), String(view.year), 'Diferença', '%'],
-        compared.map((row) => [row.category, [formatMoney(row.previous), 'muted'], formatMoney(row.current),
-          ...difference(row.current, row.previous, kind)]),
+        compared.map(yearCells), expandable('years', groups, comparedOf, yearCells),
       )),
   ];
 }

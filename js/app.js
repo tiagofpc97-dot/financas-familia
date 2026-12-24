@@ -17,7 +17,7 @@ const root = document.getElementById('app');
 const sheet = document.getElementById('sheet');
 const today = lisbonDate(Date.now() / 1000);
 const view = { tab: 'painel', year: today.year, month: today.month, search: '', kind: '', category: '', subcategory: '',
-  analysisKind: 'expense', analysisCategory: '', otherYear: null };
+  analysisKind: 'expense', analysisCategory: '', otherYear: null, expanded: new Set() };
 const ledger = new Ledger(() => render());
 const appLock = new AppLock();
 
