@@ -4,7 +4,7 @@
  */
 import { lisbonDate, lisbonNoon } from './format.js';
 
-const MAX_MONTHS = 120;
+const MAX_MONTHS = 600;
 
 /** Identificador de uma ocorrência (SHA-256 de `regra|ano-mês`, em forma de UUID). */
 export async function occurrenceId(ruleId, year, month) {
@@ -26,14 +26,20 @@ export async function missingEntries(rules, entries, now = Date.now() / 1000) {
     if (!rule.isActive || rule.isDeleted) continue;
     const start = lisbonDate(rule.startDate);
     const firstDay = lisbonNoon(start.year, start.month, start.day);
-    let { year, month } = start;
+    // O último dia conta todo, seja qual for a hora guardada.
+    const end = rule.endDate === undefined ? null : lisbonDate(rule.endDate);
+    const lastDate = end ? lisbonNoon(end.year, end.month, end.day) : Infinity;
+    // Contam os meses mais recentes, para que uma regra antiga chegue sempre a hoje.
+    const first = Math.max(start.year * 12 + start.month - 1, today.year * 12 + today.month - MAX_MONTHS);
+    let year = Math.floor(first / 12);
+    let month = (first % 12) + 1;
 
     for (let count = 0; count < MAX_MONTHS; count += 1) {
       const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
       const date = lisbonNoon(year, month, Math.min(rule.dayOfMonth, lastDay));
       if (date >= endOfToday) break;
 
-      if (date >= firstDay && (rule.endDate === undefined || date <= rule.endDate)) {
+      if (date >= firstDay && date <= lastDate) {
         const id = await occurrenceId(rule.id, year, month);
         if (!entries.has(id)) {
           const entry = {
